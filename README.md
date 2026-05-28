@@ -32,6 +32,9 @@ This is a baseline waveform-level MATLAB task based on the official example pipe
 - `helperMixedModClassFrameGenerator.m` generates one mixed-modulation CNN input sample.
 - `trainMixedModClassifier.m` trains a six-class CNN using the original example network and SGDM settings.
 - `testMixedModClassifier.m` evaluates the trained classifier on both the saved hold-out test split and a freshly generated independent random test set.
+- `generateMixedModDatasetGeneralized.m` generates `mixedModDataset_C4_2_generalized.mat` with random strong/weak order, random power ratio, and random SNR.
+- `trainMixedModClassifierGeneralized.m` trains `trainedMixedModNet_C4_2_generalized.mat` without overwriting the fixed-alpha baseline model.
+- `evaluateMixedModAcrossAlpha.m` compares the fixed-alpha and generalized models on fresh independent alpha-sweep test sets.
 
 ## Data Format
 
@@ -56,6 +59,22 @@ testMixedModClassifier
 ```
 
 `generateMixedModDataset.m` creates 3000 frames per mixed class by default. `trainMixedModClassifier.m` starts training and saves `trainedMixedModNet_C4_2.mat`. `testMixedModClassifier.m` loads the saved network, first evaluates the saved hold-out `XTest` split, then generates a fresh random test set with 200 frames per class by default. It prints overall accuracy and per-class recall and displays confusion charts.
+
+## Generalized Dataset
+
+The generalized dataset keeps the same six unordered labels, but each sample randomizes which modulation is the stronger user. For each sample it draws a strong-to-weak power ratio from `1:1` to `9:1`, converts it to `alphaStrong = rho/(rho+1)`, and draws SNR uniformly from `[0, 30]` dB.
+
+Run the generalized workflow manually:
+
+```matlab
+generateMixedModDatasetGeneralized
+trainMixedModClassifierGeneralized
+evaluateMixedModAcrossAlpha
+```
+
+`evaluateMixedModAcrossAlpha.m` compares `trainedMixedModNet_C4_2.mat` and `trainedMixedModNet_C4_2_generalized.mat` on fresh test sets for `alpha = [0.5 0.6 0.7 0.8 0.9]` at `SNR = 30` dB. It reports both same-order tests and random-order tests.
+
+`trainMixedModClassifierGeneralized.m` resumes from `trainedMixedModNet_C4_2_generalized.mat` when that file exists, continuing training on `mixedModDataset_C4_2_generalized.mat` with a lower SGDM learning rate. If the generalized model file does not exist, it trains the generalized model from scratch. To force scratch training, set `trainingMode = "scratch"` near the top of the script.
 
 ## Requirements
 
