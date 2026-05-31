@@ -99,6 +99,17 @@ radioMode = "rx";
 
 Both computers must use the same `centerFrequency`, `fs`, `sps`, `spf`, and compatible gain settings. The transmit side cycles through the six mixed classes. The receive side continuously classifies frames and prints the predicted class and confidence. This distributed link does not compute accuracy by itself because the receiver does not know the transmitter's current label unless you also synchronize or log the transmit schedule.
 
+The receive path includes practical preprocessing before classification:
+
+```matlab
+rxNoisePowerThreshold = 0.01;
+rxEnableDCRemoval = true;
+rxEnableCoarseCFOCorrection = true;
+rxDiagnosticInterval = 10;
+```
+
+Frames below `rxNoisePowerThreshold` are treated as no-signal frames and skipped. Valid frames are DC-removed, roughly carrier-frequency-offset corrected, power-normalized, and then classified. The diagnostic printout reports raw power, peak amplitude, DC offset, and coarse CFO estimate every `rxDiagnosticInterval` frames.
+
 ## Requirements
 
 Use the same MATLAB products required by the original modulation classification example, especially Communications Toolbox and Deep Learning Toolbox.

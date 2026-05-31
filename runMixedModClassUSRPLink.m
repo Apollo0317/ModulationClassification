@@ -23,6 +23,10 @@ randomStrongWeakOrder = false;
 txClassHoldTime = 10;      % seconds per mixed class
 rxNumFrames = inf;
 rxPauseDuration = 0.05;
+rxNoisePowerThreshold = 0.01;
+rxEnableDCRemoval = true;
+rxEnableCoarseCFOCorrection = true;
+rxDiagnosticInterval = 10;
 
 modelFile = "trainedMixedModNet_C4_2_generalized.mat";
 if ~isfile(modelFile)
@@ -47,7 +51,8 @@ switch radioMode
   case "rx"
     runUSRPMixedModRxClassifier(usrpPlatform, masterClockRate, ...
       centerFrequency, fs, rxGain, spf, modelFile, rxNumFrames, ...
-      rxPauseDuration);
+      rxPauseDuration, rxNoisePowerThreshold, rxEnableDCRemoval, ...
+      rxEnableCoarseCFOCorrection, rxDiagnosticInterval);
 
   otherwise
     error("Unsupported radioMode: %s. Use ""tx"" or ""rx"".", radioMode);
@@ -114,7 +119,9 @@ end
 end
 
 function runUSRPMixedModRxClassifier(usrpPlatform, masterClockRate, ...
-  centerFrequency, fs, rxGain, spf, modelFile, rxNumFrames, pauseDuration)
+  centerFrequency, fs, rxGain, spf, modelFile, rxNumFrames, pauseDuration, ...
+  noisePowerThreshold, enableDCRemoval, enableCoarseCFOCorrection, ...
+  diagnosticInterval)
 
 if helperIsUSRPInstalled() ~= true
   error("USRP support package is not installed.");
@@ -151,13 +158,31 @@ cleanupObj = onCleanup(@() release(rxRadio));
 
 frameIdx = 1;
 while frameIdx <= rxNumFrames
-  rx = rxRadio();
-  rx = rx(:);
+  rxRaw = rxRadio();
+  rxRaw = rxRaw(:);
 
-  if numel(rx) < spf
+  if numel(rxRaw) < spf
     warning("Received frame has fewer than %d samples. Skipping.", spf);
     continue
   end
+
+  rxRaw = rxRaw(1:spf);
+  rawPower = mean(abs(rxRaw).^2);
+  peakAmp = max(abs(rxRaw));
+  dcOffset = abs(mean(rxRaw));
+
+  if rawPower < noisePowerThreshold
+    if mod(frameIdx, diagnosticInterval) == 1
+      fprintf("RX frame %d: no signal, rawPower %.4g, peak %.4g, dc %.4g\n", ...
+        frameIdx, rawPower, peakAmp, dcOffset);
+    end
+    frameIdx = frameIdx + 1;
+    pause(pauseDuration);
+    continue
+  end
+
+  rx = preprocessUSRPRxFrame(rxRaw, fs, enableDCRemoval, ...
+    enableCoarseCFOCorrection);
 
   framePower = mean(abs(rx).^2);
   if framePower > 0
@@ -172,12 +197,48 @@ while frameIdx <= rxNumFrames
   confidence = max(scores, [], 2);
   predictedName = string(predictedLabel);
 
-  fprintf("RX frame %d: %s, confidence %.3f\n", ...
-    frameIdx, predictedName, confidence);
+  if mod(frameIdx, diagnosticInterval) == 1
+    cfoHz = estimateCoarseCFOHz(rxRaw - mean(rxRaw), fs);
+    fprintf("RX frame %d: %s, confidence %.3f, rawPower %.4g, peak %.4g, dc %.4g, cfo %.1f Hz\n", ...
+      frameIdx, predictedName, confidence, rawPower, peakAmp, dcOffset, cfoHz);
+  else
+    fprintf("RX frame %d: %s, confidence %.3f\n", ...
+      frameIdx, predictedName, confidence);
+  end
 
   frameIdx = frameIdx + 1;
   pause(pauseDuration);
 end
+end
+
+function rxOut = preprocessUSRPRxFrame(rxIn, fs, enableDCRemoval, ...
+  enableCoarseCFOCorrection)
+
+rxOut = rxIn(:);
+
+if enableDCRemoval
+  rxOut = rxOut - mean(rxOut);
+end
+
+if enableCoarseCFOCorrection
+  cfoHz = estimateCoarseCFOHz(rxOut, fs);
+  n = (0:numel(rxOut)-1).';
+  rxOut = rxOut .* exp(-1j * 2 * pi * cfoHz / fs * n);
+end
+end
+
+function cfoHz = estimateCoarseCFOHz(rx, fs)
+rx = rx(:);
+if numel(rx) < 2 || mean(abs(rx).^2) == 0
+  cfoHz = 0;
+  return
+end
+
+phaseStep = angle(sum(conj(rx(1:end-1)) .* rx(2:end)));
+cfoHz = phaseStep * fs / (2 * pi);
+
+maxCorrectionHz = 0.1 * fs;
+cfoHz = max(min(cfoHz, maxCorrectionHz), -maxCorrectionHz);
 end
 
 function configureUSRPAddress(radioObj, radioInfo)
