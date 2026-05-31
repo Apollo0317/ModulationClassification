@@ -23,8 +23,8 @@ fixedAlphaNet = trainedMixedNet;
 load(generalizedNetworkFile, "trainedMixedNet");
 generalizedNet = trainedMixedNet;
 
-alphaTestList = [0.5 0.6 0.7 0.8];
-SNRTest = 15;
+alphaTestList = [0.5 0.6 0.7 0.8 0.9];
+SNRTest = 25;
 numFreshFramesPerClass = 200;
 
 disp("Same-order test: strong/weak order follows mixedPairs columns.");

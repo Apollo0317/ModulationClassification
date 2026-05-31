@@ -35,6 +35,7 @@ This is a baseline waveform-level MATLAB task based on the official example pipe
 - `generateMixedModDatasetGeneralized.m` generates `mixedModDataset_C4_2_generalized.mat` with random strong/weak order, random power ratio, and random SNR.
 - `trainMixedModClassifierGeneralized.m` trains `trainedMixedModNet_C4_2_generalized.mat` without overwriting the fixed-alpha baseline model.
 - `evaluateMixedModAcrossAlpha.m` compares the fixed-alpha and generalized models on fresh independent alpha-sweep test sets.
+- `runMixedModClassUSRPLink.m` runs a two-computer USRP link with configurable transmit or receive/classify mode.
 
 ## Data Format
 
@@ -75,6 +76,28 @@ evaluateMixedModAcrossAlpha
 `evaluateMixedModAcrossAlpha.m` compares `trainedMixedModNet_C4_2.mat` and `trainedMixedModNet_C4_2_generalized.mat` on fresh test sets for `alpha = [0.5 0.6 0.7 0.8 0.9]` at `SNR = 30` dB. It reports both same-order tests and random-order tests.
 
 `trainMixedModClassifierGeneralized.m` resumes from `trainedMixedModNet_C4_2_generalized.mat` when that file exists, continuing training on `mixedModDataset_C4_2_generalized.mat` with a lower SGDM learning rate. If the generalized model file does not exist, it trains the generalized model from scratch. To force scratch training, set `trainingMode = "scratch"` near the top of the script.
+
+## USRP Link Test
+
+For two computers with one USRP N2xx on each computer, use:
+
+```matlab
+runMixedModClassUSRPLink
+```
+
+On the transmit computer, set near the top of `runMixedModClassUSRPLink.m`:
+
+```matlab
+radioMode = "tx";
+```
+
+On the receive/classifier computer, set:
+
+```matlab
+radioMode = "rx";
+```
+
+Both computers must use the same `centerFrequency`, `fs`, `sps`, `spf`, and compatible gain settings. The transmit side cycles through the six mixed classes. The receive side continuously classifies frames and prints the predicted class and confidence. This distributed link does not compute accuracy by itself because the receiver does not know the transmitter's current label unless you also synchronize or log the transmit schedule.
 
 ## Requirements
 
