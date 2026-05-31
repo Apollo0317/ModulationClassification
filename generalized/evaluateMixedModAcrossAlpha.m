@@ -6,6 +6,9 @@
 clear;
 clc;
 
+projectRoot = setupMixedModPaths();
+cd(projectRoot);
+
 baselineNetworkFile = "trainedMixedModNet_C4_2.mat";
 generalizedNetworkFile = "trainedMixedModNet_C4_2_generalized.mat";
 

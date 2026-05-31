@@ -6,6 +6,9 @@
 clear;
 clc;
 
+projectRoot = setupMixedModPaths();
+cd(projectRoot);
+
 rng(12345);
 
 baseModTypes = categorical(["BPSK", "QPSK", "8PSK", "16QAM"]);

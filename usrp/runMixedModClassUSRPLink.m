@@ -6,6 +6,9 @@
 clear;
 clc;
 
+projectRoot = setupMixedModPaths();
+cd(projectRoot);
+
 radioMode = "rx";          % "tx" or "rx"
 usrpPlatform = "N200/N210/USRP2";
 
@@ -13,22 +16,29 @@ centerFrequency = 902e6;
 fs = 200e3;
 sps = 8;
 spf = 1024;
+rxSamplesPerFrame = 4 * spf;
 
 txGain = 15;
 rxGain = 20;
 masterClockRate = 100e6;
 
-alphaStrong = 0.8;
+% Match the current USRP-tuned dataset test range around alpha 0.6-0.7.
+alphaStrong = 0.65;
 randomStrongWeakOrder = false;
-txClassHoldTime = 10;      % seconds per mixed class
+txClassHoldTime = 12;      % seconds per mixed class
 rxNumFrames = inf;
-rxPauseDuration = 0.05;
+rxPauseDuration = 0;
 rxNoisePowerThreshold = 0.01;
 rxEnableDCRemoval = true;
-rxEnableCoarseCFOCorrection = true;
-rxDiagnosticInterval = 10;
+rxEnableCoarseCFOCorrection = false;
+rxDiagnosticInterval = 20;
+rxVoteWindow = 20;
+rxStablePrintInterval = 10;
 
-modelFile = "trainedMixedModNet_C4_2_generalized.mat";
+modelFile = "trainedMixedModNet_C4_2_usrp_tuned.mat";
+if ~isfile(modelFile)
+  modelFile = "trainedMixedModNet_C4_2_generalized.mat";
+end
 if ~isfile(modelFile)
   modelFile = "trainedMixedModNet_C4_2.mat";
 end
@@ -50,9 +60,10 @@ switch radioMode
 
   case "rx"
     runUSRPMixedModRxClassifier(usrpPlatform, masterClockRate, ...
-      centerFrequency, fs, rxGain, spf, modelFile, rxNumFrames, ...
+      centerFrequency, fs, rxGain, spf, rxSamplesPerFrame, modelFile, rxNumFrames, ...
       rxPauseDuration, rxNoisePowerThreshold, rxEnableDCRemoval, ...
-      rxEnableCoarseCFOCorrection, rxDiagnosticInterval);
+      rxEnableCoarseCFOCorrection, rxDiagnosticInterval, rxVoteWindow, ...
+      rxStablePrintInterval);
 
   otherwise
     error("Unsupported radioMode: %s. Use ""tx"" or ""rx"".", radioMode);
@@ -119,9 +130,10 @@ end
 end
 
 function runUSRPMixedModRxClassifier(usrpPlatform, masterClockRate, ...
-  centerFrequency, fs, rxGain, spf, modelFile, rxNumFrames, pauseDuration, ...
-  noisePowerThreshold, enableDCRemoval, enableCoarseCFOCorrection, ...
-  diagnosticInterval)
+  centerFrequency, fs, rxGain, ~, samplesPerFrame, modelFile, rxNumFrames, ...
+  pauseDuration, noisePowerThreshold, enableDCRemoval, ...
+  enableCoarseCFOCorrection, diagnosticInterval, voteWindow, ...
+  stablePrintInterval)
 
 if helperIsUSRPInstalled() ~= true
   error("USRP support package is not installed.");
@@ -140,6 +152,10 @@ end
 
 modelData = load(modelFile, "trainedMixedNet");
 trainedMixedNet = modelData.trainedMixedNet;
+classNames = string(trainedMixedNet.Layers(end).Classes);
+scoreHistory = zeros(voteWindow, numel(classNames));
+scoreHistoryCount = 0;
+lastStableName = "";
 
 rxRadio = comm.SDRuReceiver("Platform", rxRadioInfo(1).Platform);
 configureUSRPAddress(rxRadio, rxRadioInfo(1));
@@ -147,12 +163,15 @@ rxRadio.MasterClockRate = masterClockRate;
 rxRadio.DecimationFactor = masterClockRate / fs;
 rxRadio.CenterFrequency = centerFrequency;
 rxRadio.Gain = rxGain;
-rxRadio.SamplesPerFrame = spf;
+rxRadio.SamplesPerFrame = samplesPerFrame;
 rxRadio.EnableBurstMode = true;
 rxRadio.NumFramesInBurst = 1;
 rxRadio.OutputDataType = 'single';
 
 rxRadio %#ok<NOPRT>
+fprintf("RX using model %s\n", modelFile);
+fprintf("RX voteWindow=%d, DCRemoval=%d, CoarseCFOCorrection=%d\n", ...
+  voteWindow, enableDCRemoval, enableCoarseCFOCorrection);
 
 cleanupObj = onCleanup(@() release(rxRadio));
 
@@ -161,12 +180,13 @@ while frameIdx <= rxNumFrames
   rxRaw = rxRadio();
   rxRaw = rxRaw(:);
 
-  if numel(rxRaw) < spf
-    warning("Received frame has fewer than %d samples. Skipping.", spf);
+  if numel(rxRaw) < samplesPerFrame
+    warning("Received frame has fewer than %d samples. Skipping.", ...
+      samplesPerFrame);
     continue
   end
 
-  rxRaw = rxRaw(1:spf);
+  rxRaw = rxRaw(1:samplesPerFrame);
   rawPower = mean(abs(rxRaw).^2);
   peakAmp = max(abs(rxRaw));
   dcOffset = abs(mean(rxRaw));
@@ -189,21 +209,47 @@ while frameIdx <= rxNumFrames
     rx = rx / sqrt(framePower);
   end
 
-  reshapedRx = zeros(1, spf, 2, 1, "single");
-  reshapedRx(1,:,1,1) = real(rx(1:spf));
-  reshapedRx(1,:,2,1) = imag(rx(1:spf));
+  reshapedRx = single(helperModClassGetNNFrames(rx));
+  if isempty(reshapedRx)
+    warning("No NN frames extracted from received buffer. Skipping.");
+    continue
+  end
 
-  [predictedLabel, scores] = classify(trainedMixedNet, reshapedRx);
-  confidence = max(scores, [], 2);
-  predictedName = string(predictedLabel);
+  [predictedLabels, scores] = classify(trainedMixedNet, reshapedRx);
+
+  for nnFrameIdx = 1:size(reshapedRx, 4)
+    scoreHistoryCount = scoreHistoryCount + 1;
+    historyIdx = mod(scoreHistoryCount - 1, voteWindow) + 1;
+    scoreHistory(historyIdx,:) = scores(nnFrameIdx,:);
+  end
+
+  frameScores = mean(scores, 1);
+  [confidence, predictedIdx] = max(frameScores);
+  predictedName = classNames(predictedIdx);
+  instantNames = string(predictedLabels);
+
+  validHistoryCount = min(scoreHistoryCount, voteWindow);
+  meanScores = mean(scoreHistory(1:validHistoryCount,:), 1);
+  [votedConfidence, votedIdx] = max(meanScores);
+  votedName = classNames(votedIdx);
+  stableReady = validHistoryCount >= voteWindow;
+  stableChanged = stableReady && (votedName ~= lastStableName);
+  stablePeriodic = stableReady && mod(frameIdx, stablePrintInterval) == 1;
 
   if mod(frameIdx, diagnosticInterval) == 1
     cfoHz = estimateCoarseCFOHz(rxRaw - mean(rxRaw), fs);
-    fprintf("RX frame %d: %s, confidence %.3f, rawPower %.4g, peak %.4g, dc %.4g, cfo %.1f Hz\n", ...
-      frameIdx, predictedName, confidence, rawPower, peakAmp, dcOffset, cfoHz);
-  else
-    fprintf("RX frame %d: %s, confidence %.3f\n", ...
-      frameIdx, predictedName, confidence);
+    fprintf("RX diag %d: buffer=%s %.3f, voted=%s %.3f/%d, nnFrames=%d, rawPower %.4g, peak %.4g, dc %.4g, cfo %.1f Hz\n", ...
+      frameIdx, predictedName, confidence, votedName, votedConfidence, ...
+      validHistoryCount, size(reshapedRx, 4), rawPower, peakAmp, dcOffset, cfoHz);
+  end
+
+  if ~stableReady
+    fprintf("RX warming vote %d/%d: buffer=%s %.3f, first=%s\n", ...
+      validHistoryCount, voteWindow, predictedName, confidence, instantNames(1));
+  elseif stableChanged || stablePeriodic
+    fprintf("RX stable: %s, confidence %.3f, frame %d\n", ...
+      votedName, votedConfidence, frameIdx);
+    lastStableName = votedName;
   end
 
   frameIdx = frameIdx + 1;
@@ -265,10 +311,6 @@ modWeak = helperModClassGetModulator(weakMod, sps, fs);
 sigStrong = modStrong(srcStrong());
 sigWeak = modWeak(srcWeak());
 
-transientDelay = 4 * sps;
-sigStrong = sigStrong(transientDelay+1:end, 1);
-sigWeak = sigWeak(transientDelay+1:end, 1);
-
 sigLength = min(numel(sigStrong), numel(sigWeak));
 sigStrong = sigStrong(1:sigLength);
 sigWeak = sigWeak(1:sigLength);
@@ -277,6 +319,7 @@ sigStrong = sigStrong ./ sqrt(mean(abs(sigStrong).^2));
 sigWeak = sigWeak ./ sqrt(mean(abs(sigWeak).^2));
 
 y = sqrt(alphaStrong) .* sigStrong + sqrt(1 - alphaStrong) .* sigWeak;
+y = y ./ sqrt(mean(abs(y).^2));
 
 maxVal = max(max(abs(real(y))), max(abs(imag(y))));
 if maxVal > 0

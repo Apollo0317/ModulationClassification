@@ -5,6 +5,9 @@
 clear;
 clc;
 
+projectRoot = setupMixedModPaths();
+cd(projectRoot);
+
 datasetFile = "mixedModDataset_C4_2.mat";
 networkFile = "trainedMixedModNet_C4_2.mat";
 numFreshFramesPerClass = 200;

@@ -1,45 +1,36 @@
 # Mixed Modulation Classification Extension
 
-This extension adds a baseline C(4,2)=6 mixed-modulation classification task to the MATLAB modulation classification example directory. It does not replace the original example files.
+This project keeps the original MATLAB modulation classification example files in the repository root and places the mixed-modulation extension in feature-specific folders.
+
+## Layout
+
+- `common/`: shared mixed-mod helpers and path setup.
+- `baseline/`: fixed `alpha=0.8`, `SNR=30 dB`, AWGN-only baseline.
+- `generalized/`: random strong/weak order, power ratio, and SNR under AWGN.
+- `impaired/`: Rician multipath, clock-offset frequency offset, sampling drift, and AWGN.
+- `usrp_tuned/`: close-range USRP-specific dataset/training aligned with the TX mode waveform.
+- `usrp/`: two-computer USRP transmit/receive classification link.
+
+Generated `.mat` datasets and trained models are still saved in the project root by default.
 
 ## Task
 
-The four base modulation types are BPSK, QPSK, 8PSK, and 16QAM. The six mixed classes are:
-
-- BPSK+QPSK
-- BPSK+8PSK
-- BPSK+16QAM
-- QPSK+8PSK
-- QPSK+16QAM
-- 8PSK+16QAM
-
-Each sample is an ideal synchronized two-user AWGN superposition:
+The task is six-class C(4,2) mixed-modulation classification using:
 
 ```matlab
-rxMix = sqrt(alpha) * sig1 + sqrt(1-alpha) * sig2;
-rxMix = awgn(rxMix, SNR, "measured");
+["BPSK", "QPSK", "8PSK", "16QAM"]
 ```
 
-The baseline settings are `alpha = 0.8`, `SNR = 30 dB`, `sps = 8`, `spf = 1024`, and `fs = 200e3`.
+The six labels are:
 
-Labels are ordered by power role. For example, `BPSK+QPSK` means BPSK is the stronger `sqrt(alpha)` component and QPSK is the weaker `sqrt(1-alpha)` component. It is not a symmetric class containing both power-role orderings.
+- `BPSK+QPSK`
+- `BPSK+8PSK`
+- `BPSK+16QAM`
+- `QPSK+8PSK`
+- `QPSK+16QAM`
+- `8PSK+16QAM`
 
-This is a baseline waveform-level MATLAB task based on the official example pipeline. It assumes equal sampling rate, equal samples per symbol, synchronized timing, no fading, no frequency offset, no sampling clock offset, and fixed power allocation. It should not be interpreted as a complete real-world NOMA receiver.
-
-## Files
-
-- `generateMixedModDataset.m` generates `mixedModDataset_C4_2.mat`.
-- `helperMixedModClassFrameGenerator.m` generates one mixed-modulation CNN input sample.
-- `trainMixedModClassifier.m` trains a six-class CNN using the original example network and SGDM settings.
-- `testMixedModClassifier.m` evaluates the trained classifier on both the saved hold-out test split and a freshly generated independent random test set.
-- `generateMixedModDatasetGeneralized.m` generates `mixedModDataset_C4_2_generalized.mat` with random strong/weak order, random power ratio, and random SNR.
-- `trainMixedModClassifierGeneralized.m` trains `trainedMixedModNet_C4_2_generalized.mat` without overwriting the fixed-alpha baseline model.
-- `evaluateMixedModAcrossAlpha.m` compares the fixed-alpha and generalized models on fresh independent alpha-sweep test sets.
-- `runMixedModClassUSRPLink.m` runs a two-computer USRP link with configurable transmit or receive/classify mode.
-
-## Data Format
-
-The generated X arrays use the original CNN page-format I/Q input:
+Data uses the original CNN input format:
 
 ```matlab
 XTrain       % [1, spf, 2, numTrainSamples], single
@@ -47,71 +38,119 @@ XValidation  % [1, spf, 2, numValidationSamples], single
 XTest        % [1, spf, 2, numTestSamples], single
 ```
 
-Labels are categorical arrays with the six mixed classes.
+## Baseline
 
-## Usage
-
-Run the scripts manually in this order:
+Run:
 
 ```matlab
-generateMixedModDataset
-trainMixedModClassifier
-testMixedModClassifier
+baseline/generateMixedModDataset
+baseline/trainMixedModClassifier
+baseline/testMixedModClassifier
 ```
 
-`generateMixedModDataset.m` creates 3000 frames per mixed class by default. `trainMixedModClassifier.m` starts training and saves `trainedMixedModNet_C4_2.mat`. `testMixedModClassifier.m` loads the saved network, first evaluates the saved hold-out `XTest` split, then generates a fresh random test set with 200 frames per class by default. It prints overall accuracy and per-class recall and displays confusion charts.
+Outputs:
 
-## Generalized Dataset
+- `mixedModDataset_C4_2.mat`
+- `trainedMixedModNet_C4_2.mat`
 
-The generalized dataset keeps the same six unordered labels, but each sample randomizes which modulation is the stronger user. For each sample it draws a strong-to-weak power ratio from `1:1` to `9:1`, converts it to `alphaStrong = rho/(rho+1)`, and draws SNR uniformly from `[0, 30]` dB.
-
-Run the generalized workflow manually:
+This version uses fixed ordered power roles:
 
 ```matlab
-generateMixedModDatasetGeneralized
-trainMixedModClassifierGeneralized
-evaluateMixedModAcrossAlpha
+alpha = 0.8;
+SNR = 30;
 ```
 
-`evaluateMixedModAcrossAlpha.m` compares `trainedMixedModNet_C4_2.mat` and `trainedMixedModNet_C4_2_generalized.mat` on fresh test sets for `alpha = [0.5 0.6 0.7 0.8 0.9]` at `SNR = 30` dB. It reports both same-order tests and random-order tests.
+## Generalized AWGN
 
-`trainMixedModClassifierGeneralized.m` resumes from `trainedMixedModNet_C4_2_generalized.mat` when that file exists, continuing training on `mixedModDataset_C4_2_generalized.mat` with a lower SGDM learning rate. If the generalized model file does not exist, it trains the generalized model from scratch. To force scratch training, set `trainingMode = "scratch"` near the top of the script.
-
-## USRP Link Test
-
-For two computers with one USRP N2xx on each computer, use:
+Run:
 
 ```matlab
-runMixedModClassUSRPLink
+generalized/generateMixedModDatasetGeneralized
+generalized/trainMixedModClassifierGeneralized
+generalized/evaluateMixedModAcrossAlpha
 ```
 
-On the transmit computer, set near the top of `runMixedModClassUSRPLink.m`:
+Outputs:
+
+- `mixedModDataset_C4_2_generalized.mat`
+- `trainedMixedModNet_C4_2_generalized.mat`
+
+This version keeps the same six unordered labels while randomizing strong/weak order, power ratio `1:1` to `9:1`, and SNR in `[0,30]` dB.
+
+## Impaired Channel
+
+Run:
+
+```matlab
+impaired/generateMixedModDatasetImpaired
+impaired/trainMixedModClassifierImpaired
+impaired/testMixedModClassifierImpaired
+```
+
+Outputs:
+
+- `mixedModDataset_C4_2_impaired.mat`
+- `trainedMixedModNet_C4_2_impaired.mat`
+
+The current impaired dataset is configured as a first-stage trainable OTA-like dataset. It adds:
+
+- Rician multipath with `PathDelays = [0 1.8 3.4]/fs`
+- `AveragePathGains = [0 -2 -10]`
+- `KFactor = 4`
+- `MaximumDopplerShift = 4`
+- clock offset in `[-1,1]` ppm
+- clock-offset-induced carrier frequency offset at `fc = 902e6`
+- sampling time drift
+- AWGN with SNR in `[15,30]` dB
+- DC removal and coarse CFO correction before frame extraction
+
+The impaired training script resumes from an existing impaired model when present, otherwise initializes from `trainedMixedModNet_C4_2_generalized.mat` when available. After this stage converges, increase the difficulty gradually by widening `snrRange` and `maximumClockOffset` in `impaired/generateMixedModDatasetImpaired.m`.
+
+To evaluate an existing AWGN/generalized model under these impairments without retraining, run:
+
+```matlab
+impaired/evaluateMixedModWithImpairments
+```
+
+## USRP Link
+
+For the close-range two-USRP experiment, train the USRP-tuned model first:
+
+```matlab
+usrp_tuned/generateMixedModDatasetUSRPTuned
+usrp_tuned/trainMixedModClassifierUSRPTuned
+usrp_tuned/testMixedModClassifierUSRPTuned
+```
+
+This tuned dataset follows `usrp/runMixedModClassUSRPLink.m` TX mode exactly:
+
+- `strongMod = mixedPairs(classIdx,1)`
+- `weakMod = mixedPairs(classIdx,2)`
+- `alphaStrong = 0.8`
+- `randomStrongWeakOrder = false`
+
+It adds only mild close-range USRP-like impairments and RX-style preprocessing. The USRP receiver script prefers `trainedMixedModNet_C4_2_usrp_tuned.mat`, then falls back to the generalized and baseline models.
+
+For two computers with one USRP N2xx on each computer, run:
+
+```matlab
+usrp/runMixedModClassUSRPLink
+```
+
+On the transmit computer:
 
 ```matlab
 radioMode = "tx";
 ```
 
-On the receive/classifier computer, set:
+On the receive/classifier computer:
 
 ```matlab
 radioMode = "rx";
 ```
 
-Both computers must use the same `centerFrequency`, `fs`, `sps`, `spf`, and compatible gain settings. The transmit side cycles through the six mixed classes. The receive side continuously classifies frames and prints the predicted class and confidence. This distributed link does not compute accuracy by itself because the receiver does not know the transmitter's current label unless you also synchronize or log the transmit schedule.
-
-The receive path includes practical preprocessing before classification:
-
-```matlab
-rxNoisePowerThreshold = 0.01;
-rxEnableDCRemoval = true;
-rxEnableCoarseCFOCorrection = true;
-rxDiagnosticInterval = 10;
-```
-
-Frames below `rxNoisePowerThreshold` are treated as no-signal frames and skipped. Valid frames are DC-removed, roughly carrier-frequency-offset corrected, power-normalized, and then classified. The diagnostic printout reports raw power, peak amplitude, DC offset, and coarse CFO estimate every `rxDiagnosticInterval` frames.
+Both computers must use the same `centerFrequency`, `fs`, `sps`, and `spf`. The receive path applies low-power skipping, DC removal, coarse CFO correction, normalization, and classification.
 
 ## Requirements
 
-Use the same MATLAB products required by the original modulation classification example, especially Communications Toolbox and Deep Learning Toolbox.
-
-Possible future extensions include more modulation types, alpha sweeps, SNR sweeps, fading channels, frequency offset, clock offset, and asynchronous users. These are intentionally excluded from this baseline.
+Use the same MATLAB products required by the original example, especially Communications Toolbox and Deep Learning Toolbox. USRP tests also require the USRP Radio support package.

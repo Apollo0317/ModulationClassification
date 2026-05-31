@@ -5,6 +5,9 @@
 clear;
 clc;
 
+projectRoot = setupMixedModPaths();
+cd(projectRoot);
+
 datasetFile = "mixedModDataset_C4_2.mat";
 if ~isfile(datasetFile)
   error("Dataset file %s was not found. Run generateMixedModDataset.m first.", datasetFile);

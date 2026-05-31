@@ -7,6 +7,9 @@
 clear;
 clc;
 
+projectRoot = setupMixedModPaths();
+cd(projectRoot);
+
 datasetFile = "mixedModDataset_C4_2_generalized.mat";
 resumeNetworkFile = "trainedMixedModNet_C4_2_generalized.mat";
 outputNetworkFile = "trainedMixedModNet_C4_2_generalized.mat";
@@ -33,6 +36,12 @@ end
 
 miniBatchSize = min(1024, numel(YTrain));
 validationFrequency = max(1, floor(numel(YTrain) / miniBatchSize));
+executionEnvironment = "gpu";
+if executionEnvironment == "gpu"
+  parallel.gpu.enableCUDAForwardCompatibility(true);
+  gpuInfo = gpuDevice();
+  disp("Using GPU: " + string(gpuInfo.Name));
+end
 
 switch trainingMode
   case "resume-generalized"
@@ -76,7 +85,8 @@ options = trainingOptions('sgdm', ...
   'ValidationFrequency', validationFrequency, ...
   'LearnRateSchedule', 'piecewise', ...
   'LearnRateDropPeriod', learnRateDropPeriod, ...
-  'LearnRateDropFactor', learnRateDropFactor);
+  'LearnRateDropFactor', learnRateDropFactor, ...
+  'ExecutionEnvironment', executionEnvironment);
 
 trainedMixedNet = trainNetwork(XTrain, YTrain, layers, options);
 
@@ -84,6 +94,6 @@ save(outputNetworkFile, ...
   "trainedMixedNet", "mixedPairs", "baseModTypes", ...
   "powerRatioRange", "snrRange", "randomStrongWeakOrder", ...
   "sps", "spf", "fs", "trainingMode", "resumeNetworkFile", ...
-  "initialLearnRate", "maxEpochs", "miniBatchSize");
+  "initialLearnRate", "maxEpochs", "miniBatchSize", "executionEnvironment");
 
 disp("Saved " + outputNetworkFile);
